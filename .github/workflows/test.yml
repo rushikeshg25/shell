@@ -10,7 +10,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -22,3 +22,8 @@ jobs:
           # Basic test to check if the binary exists and can run
           ./jarvis --help || echo "Jarvis is running"
           echo "exit" | ./jarvis
+      - name: Check early exit of pipeline readers
+        run: |
+          printf 'yes | head -n 1\necho done\nexit\n' | timeout 5 ./jarvis > output
+          grep -qx y output
+          grep -qx done output

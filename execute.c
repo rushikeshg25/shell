@@ -9,7 +9,7 @@
 #include "redirect.h"
 #include "builtins.h"
 
-static pid_t fork_and_execute(char *command, int in_fd, int out_fd) {
+static pid_t fork_and_execute(char *command, int in_fd, int out_fd, int unused_read_fd) {
     int argc = 0;
     char **argv = parse_args(command, &argc);
     if (argc == 0) {
@@ -21,10 +21,12 @@ static pid_t fork_and_execute(char *command, int in_fd, int out_fd) {
     if (pid == 0) {
         signal(SIGINT, SIG_DFL);
         signal(SIGTSTP, SIG_DFL);
+        if (unused_read_fd >= 0) close(unused_read_fd);
         if (in_fd != STDIN_FILENO) { dup2(in_fd, STDIN_FILENO); close(in_fd); }
         if (out_fd != STDOUT_FILENO) { dup2(out_fd, STDOUT_FILENO); close(out_fd); }
         
         if (apply_redirections(argv) == -1) exit(EXIT_FAILURE);
+        if (!argv[0]) exit(EXIT_SUCCESS);
         if (is_builtin(argv)) exit(exec_builtin(argv) == 0 ? 0 : 1);
         if (execvp(argv[0], argv) == -1) perror("shell execution error");
         exit(EXIT_FAILURE);
@@ -60,19 +62,24 @@ int execute(char *input) {
         if (status != -1) { free_tokens(cmds); return status; }
     }
 
-    pid_t *pids = malloc(num_cmds * sizeof(pid_t));
+    pid_t *pids = calloc(num_cmds, sizeof(*pids));
+    if (!pids) { perror("shell calloc"); free_tokens(cmds); return 1; }
     int in_fd = STDIN_FILENO;
     int fd[2];
     
     for (int i = 0; i < num_cmds; i++) {
         if (i < num_cmds - 1) {
-            if (pipe(fd) == -1) { perror("shell pipe error"); break; }
-            pids[i] = fork_and_execute(cmds[i], in_fd, fd[1]);
+            if (pipe(fd) == -1) {
+                perror("shell pipe error");
+                if (in_fd != STDIN_FILENO) close(in_fd);
+                break;
+            }
+            pids[i] = fork_and_execute(cmds[i], in_fd, fd[1], fd[0]);
             close(fd[1]);
             if (in_fd != STDIN_FILENO) close(in_fd);
             in_fd = fd[0];
         } else {
-            pids[i] = fork_and_execute(cmds[i], in_fd, STDOUT_FILENO);
+            pids[i] = fork_and_execute(cmds[i], in_fd, STDOUT_FILENO, -1);
             if (in_fd != STDIN_FILENO) close(in_fd);
         }
     }
